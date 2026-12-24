@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>補充チェック</title>
+<meta name="claude:search" content="売り場の商品補充をスマホで記録するチェックリスト。商品ごとの補充数をボタンで入力し、補充が必要なものだけを一覧にして済の印を付ける。品出しメモ、在庫補充表。">
+<style>
+:root{--bg:#f5f6f4;--card:#fff;--ink:#1d2420;--sub:#66706a;--line:#dde1de;--accent:#146c4a;--on:#fff;--hi:#e4f2ea;--warn:#b93815}
+@media (prefers-color-scheme:dark){:root{--bg:#121513;--card:#1b201d;--ink:#e9eeea;--sub:#98a39c;--line:#2f3732;--accent:#4cc28f;--on:#08170f;--hi:#1d3228;--warn:#ff8a65}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);padding:10px 12px;border-bottom:1px solid var(--line);z-index:1}
+nav{display:flex;gap:6px;max-width:560px;margin:auto}
+main{max-width:560px;margin:auto;padding:12px 12px 40px}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;min-width:44px;padding:0 12px}
+nav button{flex:1;font-weight:600}
+nav button[aria-pressed=true],button.main{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.row{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:6px}
+.row.need{background:var(--hi);border-color:var(--accent)}
+.row.done .name{text-decoration:line-through;color:var(--sub)}
+.name{flex:1;min-width:0;overflow-wrap:anywhere}
+.row.urgent{border:2px solid var(--warn)}
+.row button{flex:none}
+button.hot{background:var(--warn);border-color:var(--warn);color:var(--bg);font-weight:700}
+.n{width:2.2em;text-align:center;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+h2{font-size:14px;color:var(--sub);margin:16px 2px 6px}
+p{color:var(--sub);font-size:14px}
+textarea{width:100%;min-height:140px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+.wide{width:100%;margin-top:8px}
+.tabs+.tabs{margin-top:6px}
+.row.edit{flex-wrap:wrap}
+.row.edit .name{flex-basis:100%}
+.tabs,.chips{display:flex;gap:6px;max-width:560px;margin:8px auto 0}
+.tabs button{flex:1;font-weight:700}
+.tabs button[aria-pressed=true]{background:var(--hi);border:2px solid var(--accent)}
+.chips{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.chips button{flex:none;border-radius:22px}
+.chips:empty,.tabs:empty{display:none}
+h2.cat{font-size:18px;color:var(--ink);border-bottom:2px solid var(--accent);scroll-margin-top:var(--head,170px)}
+h3{font-size:13px;color:var(--sub);margin:10px 2px 4px}
+select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;max-width:8.5em;flex:none}
+</style>
+</head>
+<body>
+<header><nav>
+<button data-v="count">① 確認</button>
+<button data-v="fill">② 補充</button>
+<button data-v="edit">商品編集</button>
+</nav><div class="tabs" id="tabs"></div><div class="tabs" id="sizes"></div><div class="chips" id="chips"></div></header>
+<main id="main"></main>
+<script>
+const KEY='hoju-v1';
+const sample=['# 飲料','緑茶 2L','緑茶 500ml','天然水 2L','# お酒','ビール 350ml 6缶パック','チューハイ レモン 350ml'];
+let nextId=1;
+const make=lines=>lines.map(s=>s.trim()).filter(Boolean).map(s=>s[0]==='#'||s[0]==='＃'
+  ?{id:nextId++,head:s.slice(1).trim()}:{id:nextId++,name:s,qty:0,done:false});
+let S={items:null,sample:true,view:'count',draft:''},saved=true;
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.items){S=d;nextId=Math.max(0,...d.items.map(i=>i.id))+1}}catch(e){}
+if(!S.items)S.items=make(sample);
+let armed='';
+const GROUPS=[['drink','飲料'],['liquor','お酒']];
+const CATS=[['special','特別コーナー','drink'],['water','水','drink'],['soda','炭酸','drink'],['tea','お茶・紅茶','drink'],['coffee','コーヒー','drink'],['juice','ジュース','drink'],['health','スポーツ・健康','drink'],['other','その他','drink'],
+  ['beer','ビール','liquor'],['nonal','ノンアル','liquor'],['highball','ハイボール','liquor'],['chuhai','チューハイ・サワー','liquor'],['liqother','その他のお酒','liquor']];
+// alcohol section headings decide first, then the product name, then the heading
+const ALC_HEAD=[['nonal',/ノンアル/],['beer',/^ビール/],['highball',/ハイボール/],['chuhai',/^-196|^氷結|レモンサワー|タコハイ|チューハイ|^ほろよい/]];
+const ALC_NAME=[['nonal',/ノンアル|のんある|オールフリー|アサヒゼロ|ドライゼロ|ラガーゼロ|グリーンズフリー|スタイルバランス|ゼロボール|よわない|酔わない|氷ゼロ/],
+  ['highball',/ハイボール|ジンソーダ/],
+  ['chuhai',/チューハイ|サワー|タコハイ|-196|^氷結|ほろよい|本搾り|贅沢搾り|GINON|THE ?(DRY|PEEL)/],
+  ['beer',/ビール|金麦|本麒麟|一番搾り|スーパードライ|黒ラベル|ヱビス|プレモル|淡麗|のどごし|クリアアサヒ|キリンラガー/]];
+const DRINK=[['soda',/炭酸|ソーダ|サイダー|コーラ|ペプシ|スパークリング|C\.?C\.?レモン|ファンタ|スプライト|ジンジャー|トニック|ウィルキンソン|ドクターペッパー|マッチ|シャンメリー|こどもののみもの/i],
+  ['juice',/レモネード/],
+  ['tea',/茶|ティー|TEA|烏龍|ウーロン|綾鷹|伊右衛門|ルイボス|ジャスミン/i],
+  ['coffee',/コーヒー|珈琲|ボス|BOSS|ジョージア|ブラック|ラテ|カフェ|オーレ|ドトール|ワンダ|タリーズ|微糖/i],
+  ['health',/ポカリ|アクエリアス|ダカラ|DAKARA|エナジー|レッドブル|モンスター|ゾーン|デカビタ|オロナミン|ボディメンテ|iMUSE|イミューズ|グルト|ヤクルト|ロコモア|ビタミン|スポーツ|リアルゴールド/i],
+  ['water',/天然水|いろはす|い・ろ・は・す|ミネラル|熊野古道|ミライズ|エビアン|ボルヴィック|水$|水 /],
+  ['juice',/ジュース|果|オレンジ|りんご|アップル|ぶどう|グレープ|みかん|もも|ピーチ|レモン|マンゴー|パイン|野菜|トマト|Qoo|なっちゃん|トロピカーナ|ミニッツ|カルピス|はちみつ|POM/i]];
+const find=(rules,t)=>(rules.find(r=>r[1].test(t))||[])[0];
+function catOf(it,head){
+  if(it.cat)return it.cat;
+  // the display shelf keeps its own copy of products that are also on the regular shelf
+  if(/特別/.test(head)||/^追加｜(炭酸・ジュース|お茶・コーヒー・水|健康・エナジー|クリスマス)$/.test(head))return 'special';
+  return find(ALC_HEAD,head)||find(ALC_NAME,it.name)||find(DRINK,it.name)||find(DRINK,head)||(/酒/.test(head)?'liqother':'other');
+}
+const SIZES=[['small','700mL未満'],['big','700mL以上'],['unknown','サイズ不明']];
+function sizeOf(it){
+  if(it.size)return it.size;
+  const m=it.name.normalize('NFKC').match(/(\d+(?:\.\d+)?)\s*(ml|l(?![a-z]))/i);
+  if(!m)return 'unknown';
+  return m[1]*(m[2].toLowerCase()==='l'?1000:1)>=700?'big':'small';
+}
+function listed(){let head='';const out=[];for(const it of S.items){if(it.head!==undefined)head=it.head;else out.push({it,head,cat:catOf(it,head)})}return out}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saved=false}};
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const btn=(text,fn,cls='',label)=>{const b=el('button',{type:'button',textContent:text,className:cls,onclick:()=>{fn();save();draw()}});if(label)b.setAttribute('aria-label',label);return b};
+// two taps for anything that erases
+const danger=(key,text,fn)=>el('button',{type:'button',className:'wide',textContent:armed===key?'もう一度押すと実行します':text,onclick:()=>{if(armed===key){armed='';fn();save()}else armed=key;draw()}});
+const countRow=it=>el('div',{className:'row'+(it.qty?' need':'')+(it.urgent?' urgent':'')},el('span',{className:'name',textContent:it.name}),
+  btn('急',()=>{it.urgent=!it.urgent;it.done=false},it.urgent?'hot':'',it.name+'を優先'+(it.urgent?'から外す':'にする')),
+  btn('−',()=>{it.qty=Math.max(0,it.qty-1);it.done=false},'',it.name+'を減らす'),
+  el('span',{className:'n',textContent:it.qty}),
+  btn('＋',()=>{it.qty++;it.done=false},'',it.name+'を増やす'));
+const fillRow=it=>el('div',{className:'row need'+(it.done?' done':'')+(it.urgent?' urgent':'')},
+  el('span',{className:'name',textContent:(it.urgent?'【急ぎ】':'')+it.name}),el('span',{className:'n',textContent:it.qty||'—'}),
+  btn(it.done?'戻す':'済',()=>{it.done=!it.done},it.done?'':'main'));
+function draw(){
+  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.view));
+  const m=document.getElementById('main'),tabs=document.getElementById('tabs'),chips=document.getElementById('chips'),sizes=document.getElementById('sizes');
+  const x=chips.scrollLeft;m.textContent='';tabs.textContent='';chips.textContent='';sizes.textContent='';
+  if(!saved)m.append(el('p',{textContent:'このブラウザでは保存できません。ページを閉じると内容が消えます。'}));
+  if(S.sample)m.append(el('p',{textContent:'今の商品は見本です。「商品編集」で自分の売り場の商品に入れ替えてください。'}));
+  if(S.view!=='edit'){
+    const fill=S.view==='fill';
+    const all=listed().filter(r=>!fill||r.it.qty>0||r.it.urgent);
+    const group=S.group||'drink';
+    for(const [g,label] of GROUPS){
+      const ids=CATS.filter(c=>c[2]===g).map(c=>c[0]);
+      const left=all.filter(r=>ids.includes(r.cat)&&!r.it.done).length;
+      const b=el('button',{type:'button',textContent:label+(fill?'（残り'+left+'）':''),onclick:()=>{S.group=g;armed='';save();draw();scrollTo(0,0)}});
+      b.setAttribute('aria-pressed',g===group);tabs.append(b);
+    }
+    let view=all;
+    if(group==='drink'){
+      const drinks=all.filter(r=>CATS.find(c=>c[0]===r.cat)[2]==='drink');
+      const has=k=>drinks.filter(r=>sizeOf(r.it)===k);
+      let size=S.size||'small';
+      if(size==='unknown'&&!has('unknown').length)size='small';
+      for(const [k,label] of SIZES){
+        if(k==='unknown'&&!has(k).length)continue;
+        const b=el('button',{type:'button',textContent:label+(fill?'（'+has(k).filter(r=>!r.it.done).length+'）':''),onclick:()=>{S.size=k;save();draw();scrollTo(0,0)}});
+        b.setAttribute('aria-pressed',k===size);sizes.append(b);
+      }
+      view=has(size);
+    }
+    let shown=0;
+    for(const [c,label,g] of CATS){
+      if(g!==group)continue;
+      let rows=view.filter(r=>r.cat===c);
+      if(!rows.length)continue;
+      shown+=rows.length;
+      const h=el('h2',{className:'cat',textContent:label});m.append(h);
+      chips.append(el('button',{type:'button',textContent:label,onclick:()=>h.scrollIntoView({behavior:'smooth'})}));
+      if(fill)rows=[...rows].sort((a,b)=>!!b.it.urgent-!!a.it.urgent);
+      let last='';
+      for(const r of rows){
+        const sub=r.head.replace(/^(追加)?[①-⑳]?\s*((ビール|ハイボール|ノンアル|追加)｜)?/,'');
+        if(!fill&&g==='liquor'&&sub&&sub!==last&&sub!==label){m.append(el('h3',{textContent:sub}));last=sub}
+        m.append(fill?fillRow(r.it):countRow(r.it));
+      }
+    }
+    if(!shown)m.append(el('p',{textContent:fill?'ここに補充する商品はありません。「① 確認」で数を入れてください。':'ここに商品はありません。'}));
+    if(!fill)m.append(danger('reset','数をすべて0に戻す',()=>S.items.forEach(i=>{if(i.name){i.qty=0;i.done=false;i.urgent=false}})));
+    chips.scrollLeft=x;
+    document.documentElement.style.setProperty('--head',document.querySelector('header').offsetHeight+4+'px');
+  }else{
+    m.append(el('p',{textContent:'1行に1商品を、売り場の並び順で入力します。「#」で始まる行は見出しになります。'}));
+    const t=el('textarea',{value:S.draft,placeholder:'# 飲料\n緑茶 2L\n緑茶 500ml',oninput:()=>{S.draft=t.value;save()}});
+    t.setAttribute('aria-label','追加する商品');
+    m.append(t,btn('追加する',()=>{const add=make(S.draft.split('\n'));if(!add.length)return;
+      if(S.sample){S.items=[];S.sample=false}S.items.push(...add);S.draft=''},'main wide'));
+    m.append(el('h2',{textContent:'登録中（↑で順番を上へ）'}));
+    const cats=new Map(listed().map(r=>[r.it,r.cat]));
+    const picker=it=>{const sel=el('select',{onchange:()=>{it.cat=sel.value;save();draw()}},
+      ...CATS.map(c=>el('option',{value:c[0],textContent:c[1]})));sel.value=cats.get(it);sel.setAttribute('aria-label',it.name+'の分類');return sel};
+    const sizer=it=>{const sel=el('select',{onchange:()=>{it.size=sel.value;save();draw()}},
+      ...SIZES.map(c=>el('option',{value:c[0],textContent:c[1]})));sel.value=sizeOf(it);sel.setAttribute('aria-label',it.name+'のサイズ');return sel};
+    S.items.forEach((it,i)=>m.append(el('div',{className:'row edit'},
+      el('span',{className:'name',textContent:it.head!==undefined?'# '+it.head:it.name}),
+      ...(it.head===undefined?[picker(it),...(CATS.find(c=>c[0]===cats.get(it))[2]==='drink'?[sizer(it)]:[])]:[]),
+      btn('↑',()=>{if(i)[S.items[i-1],S.items[i]]=[S.items[i],S.items[i-1]]},'','上へ'),
+      btn('削除',()=>{S.items.splice(i,1)}))));
+    m.append(danger('clear','商品をすべて削除する',()=>{S.items=[];S.sample=false}));
+  }
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{S.view=b.dataset.v;armed='';save();draw();scrollTo(0,0)});
+window.claude?.hot?.snapshot(()=>S);
+const boot=d=>{if(d&&d.items){S=d;nextId=Math.max(0,...d.items.map(i=>i.id))+1}draw()};
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
+</script>
+</body>
+</html>
